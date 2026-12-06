@@ -88,7 +88,6 @@ MASKARED_RESULT MASKARED_ENCODE(uint8_t* buf, uint32_t size, uint8_t* bufc, uint
 
     uint8_t         hist[0x100u]{};
     uint8_t*        histend = hist;
-    
 
     for (const uint8_t* p = buf; p < end; ++p) {
         *(hist + *p) = 0x01u;
@@ -102,7 +101,8 @@ MASKARED_RESULT MASKARED_ENCODE(uint8_t* buf, uint32_t size, uint8_t* bufc, uint
     const uint8_t first0    = *buf;
 
     uint8_t best_pcmask     = *(MASKARED_PCTABLE + mask);
-    uint8_t best_pcmask_tmp = 0x00u;
+    uint8_t best_pcmask_tmp_l = 0x00u;
+    uint8_t best_pcmask_tmp_r = 0x00u;
 
     for (uint8_t m = 0x00u; m < 0x80u; ++m) {
 
@@ -113,55 +113,73 @@ MASKARED_RESULT MASKARED_ENCODE(uint8_t* buf, uint32_t size, uint8_t* bufc, uint
             mask_tmp |= first ^ (*p + m);
         }
 
-        best_pcmask_tmp =*(MASKARED_PCTABLE + mask_tmp);
+        best_pcmask_tmp_l = *(MASKARED_PCTABLE + mask_tmp);
 
-        if (best_pcmask_tmp < best_pcmask) {
+        if (best_pcmask_tmp_l < best_pcmask) {
             mask        = mask_tmp;
             move        = m;
-            best_pcmask = best_pcmask_tmp;
+            best_pcmask = best_pcmask_tmp_l;
             if (mask == 0x00u) { break; }
         }
     }
 
 
     if (mask != 0x00u) {
-        for (uint8_t m = 0x00u; m < 0x80u; ++m) {
+        for (uint8_t m = 0x00u; m < 64; ++m) {
 
             first = first0 - m;
-            uint8_t state       = m;
+
+            uint8_t state_l       = m;
+            uint8_t state_r       = m;
+            uint8_t mask_tmp_l    = 0x00u;
+            uint8_t mask_tmp_r    = 0x00u;
+
             uint8_t prev_orig   = first0;
-            uint8_t mask_tmp    = 0x00u;
             uint8_t orig        = 0x00u;
 
-            for (const uint8_t* p = buf+0x01u; p < end; ++p) {
-
+            for (const uint8_t* p = buf + 0x01u; p < end; ++p) {
                 orig = *p;
-                mask_tmp |= first ^ (orig - state);
 
-                if (orig < prev_orig) { state += 0x01u; }
+                mask_tmp_l |= first ^ (orig - state_l);
+                mask_tmp_r |= first ^ (orig - state_r);
+
+                if (orig < prev_orig) { state_l += 0x01u; }
+                if (orig > prev_orig) { state_r += 0x01u; }
 
                 prev_orig = orig;
-                best_pcmask_tmp =*(MASKARED_PCTABLE + mask_tmp);
 
-                if (best_pcmask_tmp >= best_pcmask) { break; }
+                best_pcmask_tmp_l = *(MASKARED_PCTABLE + mask_tmp_l);
+                best_pcmask_tmp_r = *(MASKARED_PCTABLE + mask_tmp_r);
+
             }
 
-            if (best_pcmask_tmp < best_pcmask) {
-                mask        = mask_tmp;
+            if (best_pcmask_tmp_l < best_pcmask) {
+                mask        = mask_tmp_l;
                 move        = m + 0x80u;
-                best_pcmask = best_pcmask_tmp;
+                best_pcmask = best_pcmask_tmp_l;
+                if (mask == 0x00u) { break; }
+            }
+
+            if (best_pcmask_tmp_r < best_pcmask) {
+                mask        = mask_tmp_r;
+                move        = m + 0xC0u;
+                best_pcmask = best_pcmask_tmp_r;
                 if (mask == 0x00u) { break; }
             }
         }
     }
 
-    const bool smode        = move >= 0x80u;
-    first     = smode ? uint8_t(first0 - (move - 0x80u)) : uint8_t(first0 + move);
+    const bool smode  = (move >= 0x80u);
+    const bool smode2 = (move >= 0xC0u);
+    uint8_t state     = smode ? uint8_t(move - (smode2 ? 0xC0u : 0x80u)) : move;
+
+
+    first = smode ? uint8_t(first0 - state) : uint8_t(first0 + state);
 
     for (uint8_t bit = 0x80u; bit > 0x00u; bit >>= 0x01u) {
         if (!(mask & bit)) {
-            if (first & bit) { 
-                accum |= (0x80u >> step); 
+            if (first & bit) {
+                accum |= (0x80u >> step);
             }
             ++step;
         }
@@ -174,31 +192,21 @@ MASKARED_RESULT MASKARED_ENCODE(uint8_t* buf, uint32_t size, uint8_t* bufc, uint
     *(bufc + 0x01u) = mask;
     *pstr = accum;
 
-    if(smode){
-        uint8_t state       = uint8_t(move - 0x80u);
+    if (smode) {
+        
         uint8_t prev_orig   = 0x00u;
         uint8_t orig        = 0x00u;
-    
+
         for (const uint8_t* p = buf; p < end; ++p) {
             orig = *p;
             chrt = uint8_t(orig - state);
 
-            if ((p != buf) && (orig < prev_orig)) { state += 0x01u; }
+            if (p != buf) {
+               state  += uint8_t(smode2?(orig > prev_orig):(orig < prev_orig));
+            }
 
             prev_orig = orig;
 
-            for (uint8_t bit = 0x80u; bit > 0x00u; bit >>= 0x01u) {
-                if (mask & bit) {
-                    if (chrt & bit) { 
-                        *pstr |= (0x80u >> (step & 0x07u)); 
-                    }
-                    pstr += !(++step & 0x07u);
-                }
-            }
-        }
-    }else{
-        for (uint8_t *p = buf; p < end; ++p) {
-            chrt = uint8_t(*p+move);
             for (uint8_t bit = 0x80u; bit > 0x00u; bit >>= 0x01u) {
                 if (mask & bit) {
                     if (chrt & bit) {
@@ -207,58 +215,68 @@ MASKARED_RESULT MASKARED_ENCODE(uint8_t* buf, uint32_t size, uint8_t* bufc, uint
                     pstr += !(++step & 0x07u);
                 }
             }
-	    }
+        }
+    } else {
+        for (uint8_t* p = buf; p < end; ++p) {
+            chrt = uint8_t(*p + move);
+            for (uint8_t bit = 0x80u; bit > 0x00u; bit >>= 0x01u) {
+                if (mask & bit) {
+                    if (chrt & bit) {
+                        *pstr |= (0x80u >> (step & 0x07u));
+                    }
+                    pstr += !(++step & 0x07u);
+                }
+            }
+        }
     }
 
     uint32_t pos_tail = *sizec;
-    while (pos_tail > 0x01u && *(bufc + pos_tail - 0x01u) == 0x00u) { --pos_tail; }
+    while (pos_tail > 0x01u && *(bufc + pos_tail - 0x01u) == 0x00u) { 
+        --pos_tail; 
+    }
     *sizec = pos_tail;
 
     return MASKARED_RESULT::SL_OK;
 }
 
+
 MASKARED_RESULT MASKARED_DECODE(uint8_t* buf, uint32_t size, uint8_t* bufd, uint32_t sized) {
 
-    if (buf == NULL || bufd == NULL || size == 0x00u || sized == 0x00u) { return MASKARED_RESULT::SL_ERROR_INVALID_PARAM; }
+    if (buf == NULL || bufd == NULL || size == 0x00u || sized == 0x00u) {return MASKARED_RESULT::SL_ERROR_INVALID_PARAM;}
+
+    uint8_t*       pstr = buf + 0x02u;
+    const uint8_t* endp = buf + size;
+    const uint8_t* endd = bufd + sized;
 
     const uint8_t move  = *buf;
-    const uint8_t mask  = (size >= 0x02u) ? *(buf+0x01u) : 0x00u;
-    const bool    smode = (move >= 0x80u);
-    const uint8_t shift = smode ? uint8_t(move - 0x80u) : move;
-
-    uint8_t*        pstr = buf + 0x02u;
-    const uint8_t*  endp = buf + size;
-    const uint8_t*  endd = bufd + sized;
-    uint32_t        step = 0x00u;
-    uint8_t         chrt = 0x00u;
-    uint8_t         chr  = 0x00u;
-
+    const uint8_t mask  = (size >= 0x02u) ? *(buf + 0x01u) : 0x00u;
     const uint8_t accum = (pstr < endp) ? *pstr : 0x00u;
 
-    if (mask == 0x00u) {
-        const uint8_t chrt = smode ? uint8_t(accum + shift) : uint8_t(accum - move);
-        for (uint8_t* d = bufd; d != endd; ++d) { *d = chrt; }
-        return MASKARED_RESULT::SL_OK;
-    }
+    uint32_t step       = 0x00u;
+    uint8_t  chr        = 0x00u;
+    uint8_t  chrt       = 0x00u;
+
+    const bool smode    = (move >= 0x80u);
+    const bool smode2   = (move >= 0xC0u);
+
+    uint8_t state       =  smode ? uint8_t(move - (smode2 ? 0xC0u : 0x80u)) : move;
 
     if (mask == 0xFFu) {
-        for (uint8_t* d = bufd, *p = pstr; d != endd && p != endp; ++d, ++p) { *d = uint8_t(*p - move); }
+        for (uint8_t* d = bufd, *p = pstr; d != endd && p != endp; ++d, ++p) { *d = *p; }
         return MASKARED_RESULT::SL_OK;
     }
 
     for (uint8_t bit = 0x80u; bit > 0x00u; bit >>= 0x01u) {
-        if (!(mask & bit)) { 
-            if ((accum << step) & 0x80u) { 
-                chr |= bit; 
-            } 
-            ++step; 
+        if (!(mask & bit)) {
+            if (accum & (0x80u >> step)) { chr |= bit; }
+            ++step;
         }
     }
 
-    if (smode) { 
-        uint8_t state       = shift;
+    if (smode) {
         uint8_t prev_orig   = 0x00u;
         uint8_t orig        = 0x00u;
+
         for (uint8_t* d = bufd; d < endd; ++d) {
             chrt = chr;
             if(pstr < endp){
@@ -274,7 +292,9 @@ MASKARED_RESULT MASKARED_DECODE(uint8_t* buf, uint32_t size, uint8_t* bufd, uint
             }
             orig = chrt + state;
             *d = orig;
-            if ((d != bufd) && (orig < prev_orig)) { state += 0x01u; }
+            if ((d != bufd)) { 
+                state += uint8_t(smode2?(orig > prev_orig):(orig < prev_orig)); 
+            }
             prev_orig = orig;
         }
     }else{
@@ -295,10 +315,8 @@ MASKARED_RESULT MASKARED_DECODE(uint8_t* buf, uint32_t size, uint8_t* bufd, uint
         }
     }
 
-
     return MASKARED_RESULT::SL_OK;
 }
-
 
 #else
 

@@ -101,8 +101,7 @@ MASKARED_RESULT MASKARED_ENCODE(uint8_t* buf, uint32_t size, uint8_t* bufc, uint
     const uint8_t first0    = *buf;
 
     uint8_t best_pcmask     = *(MASKARED_PCTABLE + mask);
-    uint8_t best_pcmask_tmp_l = 0x00u;
-    uint8_t best_pcmask_tmp_r = 0x00u;
+    uint8_t best_pcmask_tmp = 0x00u;
 
     for (uint8_t m = 0x00u; m < 0x80u; ++m) {
 
@@ -113,12 +112,12 @@ MASKARED_RESULT MASKARED_ENCODE(uint8_t* buf, uint32_t size, uint8_t* bufc, uint
             mask_tmp |= first ^ (*p + m);
         }
 
-        best_pcmask_tmp_l = *(MASKARED_PCTABLE + mask_tmp);
+        best_pcmask_tmp = *(MASKARED_PCTABLE + mask_tmp);
 
-        if (best_pcmask_tmp_l < best_pcmask) {
+        if (best_pcmask_tmp < best_pcmask) {
             mask        = mask_tmp;
             move        = m;
-            best_pcmask = best_pcmask_tmp_l;
+            best_pcmask = best_pcmask_tmp;
             if (mask == 0x00u) { break; }
         }
     }
@@ -148,22 +147,23 @@ MASKARED_RESULT MASKARED_ENCODE(uint8_t* buf, uint32_t size, uint8_t* bufc, uint
 
                 prev_orig = orig;
 
-                best_pcmask_tmp_l = *(MASKARED_PCTABLE + mask_tmp_l);
-                best_pcmask_tmp_r = *(MASKARED_PCTABLE + mask_tmp_r);
-
             }
 
-            if (best_pcmask_tmp_l < best_pcmask) {
+            best_pcmask_tmp = *(MASKARED_PCTABLE + mask_tmp_l);
+
+            if (best_pcmask_tmp < best_pcmask) {
                 mask        = mask_tmp_l;
                 move        = m + 0x80u;
-                best_pcmask = best_pcmask_tmp_l;
+                best_pcmask = best_pcmask_tmp;
                 if (mask == 0x00u) { break; }
             }
 
-            if (best_pcmask_tmp_r < best_pcmask) {
+            best_pcmask_tmp = *(MASKARED_PCTABLE + mask_tmp_r);
+
+            if (best_pcmask_tmp < best_pcmask) {
                 mask        = mask_tmp_r;
                 move        = m + 0xC0u;
-                best_pcmask = best_pcmask_tmp_r;
+                best_pcmask = best_pcmask_tmp;
                 if (mask == 0x00u) { break; }
             }
         }
